@@ -27,12 +27,6 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
         }
       ],
       "artifactName": "VideoSnatcher-v${version}-windows-${arch}.${ext}"
@@ -42,9 +36,6 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
-    },
-    "portable": {
-      "artifactName": "VideoSnatcher-v${version}-windows-portable.exe"
     },
     "files": [
       "src/**/*",
