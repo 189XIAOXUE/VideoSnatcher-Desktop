@@ -58,7 +58,10 @@ async function checkUpdate() {
     if (r.status === 200) {
       const rel = JSON.parse(r.body);
       const ver = String(rel.tag_name || '').replace(/^v/i, '');
-      const asset = (rel.assets || []).find(a => /windows.*\.exe$/i.test(a.name) || /\.exe$/i.test(a.name));
+      // 只认 NSIS 安装包(windows-x64.exe)，排除 portable 免安装版，确保用户下到安装版
+      const assets = rel.assets || [];
+      const asset = assets.find(a => /windows-x64\.exe$/i.test(a.name))
+                 || assets.find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name));
       if (ver && asset) info = { latest: ver, url: asset.browser_download_url, notes: rel.body || '', source: 'github' };
     }
   } catch (e) { /* GitHub 不可达，回退后台 */ }

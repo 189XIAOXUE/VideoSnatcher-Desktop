@@ -17,11 +17,17 @@
   "build": {
     "appId": "com.videosnatcher.desktop",
     "productName": "VideoSnatcher",
-    "directories": { "output": "dist" },
+    "directories": {
+      "output": "dist"
+    },
     "win": {
       "target": [
-        { "target": "nsis", "arch": ["x64"] },
-        { "target": "portable", "arch": ["x64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "artifactName": "VideoSnatcher-v${version}-windows-${arch}.${ext}"
     },
@@ -31,7 +37,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
     },
-    "portable": { "artifactName": "VideoSnatcher-v${version}-windows-portable.exe" },
-    "files": ["src/**/*", "package.json"]
+    "files": [
+      "src/**/*",
+      "package.json"
+    ]
   }
 }
