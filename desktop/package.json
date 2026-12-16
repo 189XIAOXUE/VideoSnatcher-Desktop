@@ -1,6 +1,6 @@
 {
   "name": "videosnatcher-desktop",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "description": "VideoSnatcher 桌面版 - 连接现有服务端的全功能桌面客户端",
   "main": "src/main.js",
   "scripts": {

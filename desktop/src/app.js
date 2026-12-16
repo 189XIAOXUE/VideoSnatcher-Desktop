@@ -243,9 +243,46 @@ async function showMyMiniApps() {
   const r = await api.miniappMy();
   const items = (r && r.items) || [];
   const label = { pending: '<span style="color:var(--gold)">待审核</span>', approved: '<span style="color:var(--green)">已上架</span>', rejected: '<span style="color:var(--red)">已拒绝</span>' };
-  showModal('我的小程序提交', items.length ? items.map(i => `<div class="item" style="align-items:flex-start">
-    <div class="meta"><div class="t">${esc(i.name)} v${esc(i.version||'')}</div>
-    <div class="d">${label[i.status] || esc(i.status)} ${i.onshelf ? '' : '· 已下架'}${i.review_reason ? '<br>审核意见：' + esc(i.review_reason) : ''}</div></div></div>`).join('') : '<div class="empty">还没有提交过小程序</div>', null, null, true);
+  const body = items.length ? items.map(i => {
+    const ai = i.ai_opinion ? `<div style="color:var(--purple);font-size:11px">🤖 ${i.ai_opinion.verdict === 'pass' ? 'AI建议通过' : 'AI提示风险'} [${esc(i.ai_opinion.level||'')}] ${esc(i.ai_opinion.reason||'')}</div>` : '';
+    return `<div class="item" style="align-items:flex-start;flex-wrap:wrap;gap:8px">
+      <div class="meta" style="flex:1;min-width:180px"><div class="t">${esc(i.name)} v${esc(i.version||'')} <span style="color:var(--muted);font-size:11px">第${i.version_seq||1}版</span></div>
+      <div class="d">${label[i.status] || esc(i.status)} ${i.onshelf ? '' : '· 已下架'}${i.review_reason ? '<br>审核意见：' + esc(i.review_reason) : ''}${ai}</div></div>
+      <div class="row">
+        <button class="btn sm" data-my-update="${esc(i.family_id||i.id)}">更新</button>
+        <button class="btn sm ghost" data-my-shelf="${esc(i.id)}" data-on="${i.onshelf?'0':'1'}">${i.onshelf?'下架':'上架'}</button>
+        <button class="btn sm ghost" data-my-history="${esc(i.family_id||i.id)}">历史</button>
+        <button class="btn sm danger" data-my-del="${esc(i.id)}">删除</button>
+      </div></div>`;
+  }).join('') : '<div class="empty">还没有提交过小程序</div>';
+  showModal('我的小程序 · 管理', body, null, null, true);
+  // 绑定管理操作
+  document.querySelectorAll('[data-my-update]').forEach(b => b.addEventListener('click', async () => {
+    const fam = b.dataset.myUpdate;
+    const file = await api.miniappPickZip();
+    if (!file) return;
+    toast('正在上传更新…');
+    const res = await api.userMiniappUpdate(file, api.getToken(), fam);
+    toast(res && res.ok ? '更新已提交，等待审核' : ((res && res.data && res.data.message) || '更新失败'));
+    if (res && res.ok) { $('modal').classList.remove('show'); showMyMiniApps(); }
+  }));
+  document.querySelectorAll('[data-my-shelf]').forEach(b => b.addEventListener('click', async () => {
+    const res = await api.miniappUserShelf(b.dataset.myShelf, b.dataset.on === '1');
+    toast(res && res.ok ? '已处理' : ((res && res.message) || '失败'));
+    if (res && res.ok) { $('modal').classList.remove('show'); showMyMiniApps(); }
+  }));
+  document.querySelectorAll('[data-my-history]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.miniappHistory(b.dataset.myHistory);
+    const arr = (r && r.items) || [];
+    const txt = arr.map(x => `第${x.version_seq||1}版 v${x.version||''} · ${({pending:'待审',approved:'已上架',rejected:'已拒绝'})[x.status]||x.status}${x.is_latest?' · 最新':''}`).join('\n') || '暂无历史';
+    showModal('版本历史', `<pre style="white-space:pre-wrap;color:var(--text)">${esc(txt)}</pre>`, null, null, true);
+  }));
+  document.querySelectorAll('[data-my-del]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('删除该程序及其全部历史版本？不可恢复。')) return;
+    const res = await api.miniappUserDelete(b.dataset.myDel);
+    toast(res && res.ok ? '已删除' : ((res && res.message) || '失败'));
+    if (res && res.ok) { $('modal').classList.remove('show'); showMyMiniApps(); }
+  }));
 }
 function submitMiniApp() {
   showModal('提交小程序', `<div style="line-height:1.9;color:var(--sub)">
@@ -447,12 +484,27 @@ async function loadAdmin() {
       <div class="card stat"><div class="v" style="color:var(--blue)">${campuses && campuses.ok ? (campuses.campuses||[]).length : '—'}</div><div class="l">校区数量</div></div>
       <div class="card stat"><div class="v" style="color:var(--green)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
     </div>
-    <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="font-size:15px">🧩 小程序审核</h3><button class="btn sm" id="adminMaUploadBtn">＋ 上传（直达上架）</button></div>
+    <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="font-size:15px">🧩 小程序审核</h3>
+      <div class="row"><button class="btn sm ghost" id="adminMaAiModeBtn">🤖 AI模式：…</button><button class="btn sm" id="adminMaUploadBtn">＋ 上传（直达上架）</button></div></div>
       <div id="adminMaList">${maItems.length ? maItems.slice(0,20).map(adminMaRow).join('') : '<div class="empty">暂无小程序提交</div>'}</div>
     </div>
     <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
       <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
     </div>`;
+  // AI 审核模式切换
+  (async () => {
+    const m = await api.adminMiniappAiMode();
+    const mode = (m && m.mode) || 'off';
+    const btn = $('adminMaAiModeBtn');
+    if (btn) { btn.dataset.mode = mode; btn.textContent = '🤖 AI模式：' + (mode === 'auto' ? '自动审核+人工复核' : '仅给意见'); }
+  })();
+  $('adminMaAiModeBtn').addEventListener('click', async () => {
+    const btn = $('adminMaAiModeBtn');
+    const next = btn.dataset.mode === 'auto' ? 'off' : 'auto';
+    const r = await api.adminMiniappSetAiMode(next);
+    toast(r && r.ok ? ('已切换为' + (next === 'auto' ? '自动审核' : '仅辅助')) : '切换失败');
+    if (r && r.ok) loadAdmin();
+  });
   $('adminMaUploadBtn').addEventListener('click', async () => {
     const file = await api.miniappPickZip();
     if (!file) return;
@@ -461,6 +513,25 @@ async function loadAdmin() {
     toast(r && r.ok ? '已上传并直接上架' : ((r && r.data && r.data.message) || '上传失败'));
     if (r && r.ok) loadAdmin();
   });
+  el.querySelectorAll('[data-ma-source]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMiniappSourceFiles(b.dataset.id);
+    const files = (r && r.files) || [];
+    const body = files.length ? files.map(f => `<div class="item" style="justify-content:space-between"><span>${esc(f.path)} <span style="color:var(--muted);font-size:11px">${Math.round((f.size||0)/1024)}KB</span></span>${f.preview ? `<button class="btn sm ghost" data-src-file="${esc(f.path)}" data-src-id="${esc(b.dataset.id)}">预览</button>` : ''}</div>`).join('') : '<div class="empty">包内无文件</div>';
+    showModal('源码文件 · ' + esc((r && r.name) || ''), body, null, null, true);
+    document.querySelectorAll('[data-src-file]').forEach(fb => fb.addEventListener('click', async () => {
+      const fr = await api.adminMiniappSourceFile(fb.dataset.srcId, fb.dataset.srcFile);
+      const txt = (fr && fr.text) || '';
+      showModal('源码：' + fb.dataset.srcFile, `<pre style="white-space:pre-wrap;word-break:break-all;color:var(--text);font-size:12px">${esc(txt)}</pre>`, null, null, true);
+    }));
+  }));
+  el.querySelectorAll('[data-ma-update]').forEach(b => b.addEventListener('click', async () => {
+    const file = await api.miniappPickZip();
+    if (!file) return;
+    toast('正在上传更新…');
+    const r = await api.adminMiniappDirectUpload(file, api.getToken(), b.dataset.id);
+    toast(r && r.ok ? '已更新并上架新版' : ((r && r.data && r.data.message) || '更新失败'));
+    if (r && r.ok) loadAdmin();
+  }));
   el.querySelectorAll('[data-ma-approve]').forEach(b => b.addEventListener('click', async () => {
     const r = await api.adminMiniappReview(b.dataset.id, b.dataset.maApprove === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
@@ -485,14 +556,15 @@ async function loadAdmin() {
 function adminMaRow(i) {
   const label = { pending: '待审核', approved: '已上架', rejected: '已拒绝' }[i.status] || i.status;
   const color = i.status === 'approved' ? 'var(--green)' : i.status === 'rejected' ? 'var(--red)' : 'var(--gold)';
-  let btns = '';
+  const ai = i.ai_opinion ? `<div style="color:var(--purple);font-size:11px">🤖 ${i.ai_opinion.verdict === 'pass' ? 'AI建议通过' : 'AI提示风险'} [${esc(i.ai_opinion.level||'')}] ${esc(i.ai_opinion.reason||'')}</div>` : '';
+  let btns = `<button class="btn sm ghost" data-ma-source="1" data-id="${esc(i.id)}">源码</button><button class="btn sm ghost" data-ma-update="1" data-id="${esc(i.id)}">更新</button>`;
   if (i.status === 'pending' || i.status === 'rejected')
-    btns = `<button class="btn sm green" data-ma-approve="1" data-id="${esc(i.id)}">通过</button><button class="btn sm danger" data-ma-approve="0" data-id="${esc(i.id)}">拒绝</button>`;
+    btns += `<button class="btn sm green" data-ma-approve="1" data-id="${esc(i.id)}">通过</button><button class="btn sm danger" data-ma-approve="0" data-id="${esc(i.id)}">拒绝</button>`;
   else if (i.status === 'approved')
-    btns = `<button class="btn sm ghost" data-ma-shelf="${i.onshelf ? '0' : '1'}" data-id="${esc(i.id)}">${i.onshelf ? '下架' : '上架'}</button>`;
-  btns += `<button class="btn sm ghost" data-ma-del="1" data-id="${esc(i.id)}">删除</button>`;
-  return `<div class="item"><div class="meta"><div class="t">🧩 ${esc(i.name)} v${esc(i.version||'')} <span class="tag" style="color:${color}">${label}</span></div>
-    <div class="d">${esc(i.category||'')} · ${esc(i.owner||'')}${i.review_reason ? ' · ' + esc(i.review_reason) : ''}</div></div>${btns}</div>`;
+    btns += `<button class="btn sm ghost" data-ma-shelf="${i.onshelf ? '0' : '1'}" data-id="${esc(i.id)}">${i.onshelf ? '下架' : '上架'}</button>`;
+  btns += `<button class="btn sm danger" data-ma-del="1" data-id="${esc(i.id)}">删除</button>`;
+  return `<div class="item" style="flex-wrap:wrap"><div class="meta" style="min-width:200px"><div class="t">🧩 ${esc(i.name)} v${esc(i.version||'')} <span class="tag" style="color:${color}">${label}</span> <span style="color:var(--muted);font-size:11px">第${i.version_seq||1}版</span></div>
+    <div class="d">${esc(i.category||'')} · ${esc(i.owner||'')}${i.review_reason ? ' · ' + esc(i.review_reason) : ''}</div>${ai}</div><div class="row">${btns}</div></div>`;
 }
 function adminMkRow(i) {
   const label = { reviewing: '审核中', onsale: '在售', manual: '待人工', offshell: '已下架' }[i.status] || i.status;

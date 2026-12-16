@@ -13,7 +13,7 @@ let mainWindow = null;
 const SERVER = 'https://abe7b179aee656a4c.app.workbuddy.host';
 const SHARECODE = 'BAER2E7THR';
 // GitHub 更新源（桌面端版本检测优先走这里；同时兼容后台 version.json 体系）
-const GITHUB_REPO = 'videosnatcher/desktop-releases'; // 占位：实际仓库地址可在配置中覆盖
+const GITHUB_REPO = '189XIAOXUE/VideoSnatcher-Desktop'; // 桌面端更新源：GitHub Releases（与发版脚本一致）
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -126,11 +126,14 @@ async function checkUpdate() {
         const d = JSON.parse(r.body);
         const ver = String(d.latestVersion || '');
         if (ver && d.fileName) {
+          // 优先使用后台配置的直链（如 GitHub Release exe），否则回退服务端下载接口
+          let url = d.downloadUrl || `${SERVER}/api/app/download/desktop?sharecode=${SHARECODE}`;
+          if (url && url.indexOf('/') === 0) url = SERVER + url; // 相对路径补全域名
           info = {
             latest: ver,
-            url: `${SERVER}/api/app/download/desktop?sharecode=${SHARECODE}`,
+            url,
             notes: d.updateLog || '', source: 'server',
-            md5: d.fileMd5 || '', size: d.fileSize || 0,
+            md5: d.fileMd5 || '', sha256: d.fileSha256 || '', size: d.fileSize || 0,
           };
         }
       }
@@ -203,15 +206,25 @@ ipcMain.handle('pick-miniapp-zip', async () => {
 
 // 上传小程序 zip（multipart，明文走 HTTPS；token 由渲染进程传入）
 // endpoint 可选：默认用户提交 /api/miniapp/submit；管理员后台直达上架传 /api/admin/miniapp/submit-direct
-ipcMain.handle('upload-miniapp', async (e, { file, token, endpoint }) => {
+ipcMain.handle('upload-miniapp', async (e, { file, token, endpoint, extra }) => {
   const fs = require('fs');
   return new Promise((resolve) => {
     try {
       const buf = fs.readFileSync(file);
       const boundary = '----vsmini' + Date.now();
-      const head = Buffer.from(
-        '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="miniapp.zip"\r\n' +
-        'Content-Type: application/zip\r\n\r\n');
+      const extraParts = [];
+      if (extra && typeof extra === 'object') {
+        for (const k of Object.keys(extra)) {
+          if (extra[k] === undefined || extra[k] === null) continue;
+          extraParts.push(Buffer.from(
+            '--' + boundary + '\r\nContent-Disposition: form-data; name="' + k + '"\r\n\r\n' +
+            String(extra[k]) + '\r\n'));
+        }
+      }
+      const head = Buffer.concat([
+        ...extraParts,
+        Buffer.from('--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="miniapp.zip"\r\n' +
+        'Content-Type: application/zip\r\n\r\n')]);
       const tail = Buffer.from('\r\n--' + boundary + '--\r\n');
       const body = Buffer.concat([head, buf, tail]);
       const ep = (typeof endpoint === 'string' && endpoint.indexOf('/api/') === 0)
