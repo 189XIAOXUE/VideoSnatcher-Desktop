@@ -177,6 +177,65 @@ ipcMain.handle('device-assess', async (e, purpose) => {
   catch (err) { return { ok: false, allow: false, device_token: '', message: '环境检测失败：' + err.message }; }
 });
 
+// 打开小程序独立窗口（类微信小程序容器）
+ipcMain.handle('open-miniapp', async (e, { id, name, entry }) => {
+  const url = SERVER + '/api/miniapp/run/' + id + '/' + (entry || 'index.html') + '?sharecode=' + SHARECODE;
+  const win = new BrowserWindow({
+    width: 480, height: 760, title: name || '小程序',
+    backgroundColor: '#0E1730',
+    autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: false, contextIsolation: true },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadURL(url);
+  return true;
+});
+
+// 选择小程序 zip 文件
+ipcMain.handle('pick-miniapp-zip', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择小程序 zip 包',
+    filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
+    properties: ['openFile'],
+  });
+  return r.canceled ? '' : r.filePaths[0];
+});
+
+// 上传小程序 zip（multipart，明文走 HTTPS；token 由渲染进程传入）
+ipcMain.handle('upload-miniapp', async (e, { file, token }) => {
+  const fs = require('fs');
+  return new Promise((resolve) => {
+    try {
+      const buf = fs.readFileSync(file);
+      const boundary = '----vsmini' + Date.now();
+      const head = Buffer.from(
+        '--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="miniapp.zip"\r\n' +
+        'Content-Type: application/zip\r\n\r\n');
+      const tail = Buffer.from('\r\n--' + boundary + '--\r\n');
+      const body = Buffer.concat([head, buf, tail]);
+      const url = SERVER + '/api/miniapp/submit?sharecode=' + SHARECODE;
+      const req = https.request(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'multipart/form-data; boundary=' + boundary,
+          'Content-Length': body.length,
+          'X-Auth-Token': token || '',
+          'X-App-Version': app.getVersion(),
+        },
+      }, res => {
+        let out = ''; res.on('data', d => out += d); res.on('end', () => {
+          let data = null;
+          try { const j = JSON.parse(out); data = (res.headers['x-enc-response'] === '1' && j.__enc) ? unsealJson(j) : j; }
+          catch (err) { data = { ok: false, message: '响应解析失败' }; }
+          resolve({ ok: res.statusCode === 200 && !!(data && data.id), data });
+        });
+      });
+      req.on('error', err => resolve({ ok: false, message: err.message }));
+      req.write(body); req.end();
+    } catch (err) { resolve({ ok: false, message: err.message }); }
+  });
+});
+
 // 彻底移除 Electron 默认英文菜单（File/Edit/View/Window/Help）
 Menu.setApplicationMenu(null);
 

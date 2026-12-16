@@ -96,6 +96,18 @@ const api = {
   marketPublish: (data) => request('POST', '/api/campus/market/publish', data),
   marketSold: (id, sold) => request('POST', '/api/campus/market/sold', { id, sold: sold ? '1' : '0' }),
 
+  // 小程序平台
+  miniappList: (category) => request('GET', '/api/miniapp/list' + (category ? '?category=' + encodeURIComponent(category) : '')),
+  miniappMy: () => request('GET', '/api/miniapp/my'),
+  miniappTemplateUrl: () => SERVER + '/api/miniapp/template?sharecode=' + SHARECODE,
+  miniappPickZip: () => ipcRenderer.invoke('pick-miniapp-zip'),
+  miniappUpload: (file, token) => ipcRenderer.invoke('upload-miniapp', { file, token }),
+  miniappOpen: (id, name, entry) => ipcRenderer.invoke('open-miniapp', { id, name, entry }),
+  adminMiniappList: (status) => request('GET', '/api/admin/miniapp/list' + (status ? '?status=' + status : '')),
+  adminMiniappReview: (id, approve, reason) => request('POST', '/api/admin/miniapp/review', { id, approve: approve ? '1' : '0', reason: reason || '' }),
+  adminMiniappShelf: (id, on) => request('POST', '/api/admin/miniapp/shelf', { id, on: on ? '1' : '0' }),
+  adminMiniappDelete: (id) => request('POST', '/api/admin/miniapp/delete', { id }),
+
   // 后台
   adminStats: () => request('GET', '/api/admin/stats'),
   adminMarketList: (status) => request('GET', '/api/admin/campus/market/list' + (status ? '?status=' + status : '')),

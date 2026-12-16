@@ -194,7 +194,7 @@ $('btnLogout').addEventListener('click', async () => {
 });
 
 // ---------------- 导航 ----------------
-const TITLES = { dashboard: '概览', chat: '消息', campus: '校园墙', market: '交易区', admin: '后台管理' };
+const TITLES = { dashboard: '概览', chat: '消息', campus: '校园墙', market: '交易区', miniapp: '小程序', admin: '后台管理' };
 $('nav').addEventListener('click', e => {
   const item = e.target.closest('.nav-item');
   if (!item) return;
@@ -204,8 +204,62 @@ function navigate(page) {
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
   $('pageTitle').textContent = TITLES[page] || page;
-  const loaders = { dashboard: loadDashboard, chat: loadChat, campus: loadCampus, market: loadMarket, admin: loadAdmin };
+  const loaders = { dashboard: loadDashboard, chat: loadChat, campus: loadCampus, market: loadMarket, miniapp: loadMiniApp, admin: loadAdmin };
   if (loaders[page]) loaders[page]();
+}
+
+// ---------------- 小程序平台 ----------------
+let MINIAPP_CAT = '全部';
+async function loadMiniApp() {
+  const el = $('page-miniapp');
+  el.innerHTML = '<div class="empty">加载中…</div>';
+  const r = await api.miniappList(MINIAPP_CAT === '全部' ? '' : MINIAPP_CAT);
+  const items = (r && r.items) || [];
+  const cats = ['全部', '工具', '学习', '游戏', '生活', '社交', '其他'];
+  el.innerHTML = `
+    <div class="page-head"><div><h2>🧩 小程序</h2><div class="desc">发现好用的小程序 · 类微信体验，点开即用</div></div>
+      <div class="row"><button class="btn sm ghost" id="maMineBtn">我的提交</button><button class="btn sm ghost" id="maTplBtn">模板规范</button><button class="btn sm" id="maSubmitBtn">＋ 提交小程序</button></div></div>
+    <div class="row" style="margin-bottom:16px">${cats.map(c => `<div class="chip ${c === MINIAPP_CAT ? 'on' : ''}" data-macat="${c}">${c}</div>`).join('')}</div>
+    <div class="grid c4" id="maGrid">${items.length ? items.map(maCard).join('') : '<div class="empty" style="grid-column:1/-1">暂无已上架的小程序，来提交第一个吧</div>'}</div>`;
+  el.querySelectorAll('[data-macat]').forEach(c => c.addEventListener('click', () => { MINIAPP_CAT = c.dataset.macat; loadMiniApp(); }));
+  $('maGrid').querySelectorAll('[ma-id]').forEach(card => card.addEventListener('click', () => {
+    api.miniappOpen(card.dataset.maId, card.dataset.maName, card.dataset.maEntry || 'index.html');
+  }));
+  $('maTplBtn').addEventListener('click', () => ipcRenderer.invoke('open-external', api.miniappTemplateUrl()));
+  $('maMineBtn').addEventListener('click', showMyMiniApps);
+  $('maSubmitBtn').addEventListener('click', submitMiniApp);
+}
+function maCard(it) {
+  const colors = ['#3B6EF6','#12B886','#8B5CF6','#F59E0B','#E6495D','#0EA5E9'];
+  const bg = colors[Math.abs(hashStr(it.id)) % colors.length];
+  return `<div class="card" ma-id="${esc(it.id)}" ma-name="${esc(it.name)}" ma-entry="${esc(it.entry||'')}" style="cursor:pointer;text-align:center;transition:transform .15s">
+    <div style="width:52px;height:52px;margin:0 auto 12px;border-radius:14px;background:${bg};display:flex;align-items:center;justify-content:center;font-size:26px;color:#fff">◈</div>
+    <div style="font-weight:700;font-size:14px">${esc(it.name)}</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:6px;min-height:30px">${esc(it.desc || it.category || '')}</div>
+    <div style="margin-top:8px"><span class="chip" style="pointer-events:none">${esc(it.category || '其他')} · v${esc(it.version || '')}</span></div></div>`;
+}
+function hashStr(s) { let h = 0; for (let i = 0; i < String(s).length; i++) h = (h * 31 + String(s).charCodeAt(i)) | 0; return h; }
+async function showMyMiniApps() {
+  const r = await api.miniappMy();
+  const items = (r && r.items) || [];
+  const label = { pending: '<span style="color:var(--gold)">待审核</span>', approved: '<span style="color:var(--green)">已上架</span>', rejected: '<span style="color:var(--red)">已拒绝</span>' };
+  showModal('我的小程序提交', items.length ? items.map(i => `<div class="item" style="align-items:flex-start">
+    <div class="meta"><div class="t">${esc(i.name)} v${esc(i.version||'')}</div>
+    <div class="d">${label[i.status] || esc(i.status)} ${i.onshelf ? '' : '· 已下架'}${i.review_reason ? '<br>审核意见：' + esc(i.review_reason) : ''}</div></div></div>`).join('') : '<div class="empty">还没有提交过小程序</div>', null, null, true);
+}
+function submitMiniApp() {
+  showModal('提交小程序', `<div style="line-height:1.9;color:var(--sub)">
+    <div>请按模板规范打包：<b>manifest.json</b>（name/version/entry）+ 入口 index.html，根目录打 zip。</div>
+    <div style="margin-top:8px">提交后由管理员审核，通过后所有用户可见。</div></div>`,
+    async () => {
+      const file = await api.miniappPickZip();
+      if (!file) { toast('已取消'); return false; }
+      toast('正在上传…');
+      const res = await api.miniappUpload(file, api.getToken());
+      if (res.ok) { toast('提交成功，等待审核'); loadMiniApp(); return true; }
+      toast('上传失败：' + (res.message || (res.data && res.data.message) || '未知错误'));
+      return false;
+    }, null);
 }
 
 // ---------------- 概览 ----------------
@@ -382,18 +436,35 @@ async function showMyMarket() {
 async function loadAdmin() {
   const el = $('page-admin');
   el.innerHTML = '<div class="empty">加载中…</div>';
-  const [stats, market, campuses] = await Promise.all([api.adminStats(), api.adminMarketList(''), api.adminCampusList()]);
+  const [stats, market, campuses, miniapps] = await Promise.all([
+    api.adminStats(), api.adminMarketList(''), api.adminCampusList(), api.adminMiniappList('')]);
+  const maItems = (miniapps && miniapps.items) || [];
   el.innerHTML = `
-    <div class="page-head"><div><h2>🛡️ 后台管理</h2><div class="desc">交易区审核 · 校区管理 · 数据概览</div></div></div>
+    <div class="page-head"><div><h2>🛡️ 后台管理</h2><div class="desc">交易区审核 · 小程序审核 · 校区管理 · 数据概览</div></div></div>
     <div class="grid c4">
       <div class="card stat"><div class="v" style="color:var(--gold)">${market && market.ok ? (market.items||[]).filter(i=>i.status==='reviewing'||i.status==='manual').length : '—'}</div><div class="l">交易待审核</div></div>
-      <div class="card stat"><div class="v" style="color:var(--green)">${market && market.ok ? (market.items||[]).filter(i=>i.status==='onsale').length : '—'}</div><div class="l">交易在售</div></div>
+      <div class="card stat"><div class="v" style="color:var(--purple)">${miniapps && miniapps.counts ? miniapps.counts.pending : '—'}</div><div class="l">小程序待审核</div></div>
       <div class="card stat"><div class="v" style="color:var(--blue)">${campuses && campuses.ok ? (campuses.campuses||[]).length : '—'}</div><div class="l">校区数量</div></div>
-      <div class="card stat"><div class="v" style="color:var(--purple)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
+      <div class="card stat"><div class="v" style="color:var(--green)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
+    </div>
+    <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">🧩 小程序审核</h3>
+      <div id="adminMaList">${maItems.length ? maItems.slice(0,20).map(adminMaRow).join('') : '<div class="empty">暂无小程序提交</div>'}</div>
     </div>
     <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
       <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
     </div>`;
+  el.querySelectorAll('[data-ma-approve]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMiniappReview(b.dataset.id, b.dataset.maApprove === '1', '');
+    toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
+  }));
+  el.querySelectorAll('[data-ma-shelf]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMiniappShelf(b.dataset.id, b.dataset.maShelf === '1');
+    toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
+  }));
+  el.querySelectorAll('[data-ma-del]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMiniappDelete(b.dataset.id);
+    toast(r && r.ok ? '已删除' : ((r && r.message) || '失败')); loadAdmin();
+  }));
   el.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', async () => {
     const r = await api.adminMarketReview(b.dataset.approve, b.dataset.approve === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
@@ -402,6 +473,18 @@ async function loadAdmin() {
     const r = await api.adminMarketShelf(b.dataset.shelf, b.dataset.shelf === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
   }));
+}
+function adminMaRow(i) {
+  const label = { pending: '待审核', approved: '已上架', rejected: '已拒绝' }[i.status] || i.status;
+  const color = i.status === 'approved' ? 'var(--green)' : i.status === 'rejected' ? 'var(--red)' : 'var(--gold)';
+  let btns = '';
+  if (i.status === 'pending' || i.status === 'rejected')
+    btns = `<button class="btn sm green" data-ma-approve="1" data-id="${esc(i.id)}">通过</button><button class="btn sm danger" data-ma-approve="0" data-id="${esc(i.id)}">拒绝</button>`;
+  else if (i.status === 'approved')
+    btns = `<button class="btn sm ghost" data-ma-shelf="${i.onshelf ? '0' : '1'}" data-id="${esc(i.id)}">${i.onshelf ? '下架' : '上架'}</button>`;
+  btns += `<button class="btn sm ghost" data-ma-del="1" data-id="${esc(i.id)}">删除</button>`;
+  return `<div class="item"><div class="meta"><div class="t">🧩 ${esc(i.name)} v${esc(i.version||'')} <span class="tag" style="color:${color}">${label}</span></div>
+    <div class="d">${esc(i.category||'')} · ${esc(i.owner||'')}${i.review_reason ? ' · ' + esc(i.review_reason) : ''}</div></div>${btns}</div>`;
 }
 function adminMkRow(i) {
   const label = { reviewing: '审核中', onsale: '在售', manual: '待人工', offshell: '已下架' }[i.status] || i.status;
