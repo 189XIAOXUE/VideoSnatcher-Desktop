@@ -3,7 +3,7 @@
  * Electron 主进程：窗口管理 + 更新检测（GitHub + 现有后台版本体系）+ IPC 桥接。
  * 桌面端连接现有公网服务端，复用账号/加密/API；界面与安卓端完全不同。
  */
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen, nativeTheme } = require('electron');
 const path = require('path');
 const https = require('https');
 const desktopEnv = require('./desktop_env.js');
@@ -178,6 +178,18 @@ ipcMain.handle('confirm', async (e, { title, message }) => {
 ipcMain.handle('device-assess', async (e, purpose) => {
   try { return await deviceAssess(purpose); }
   catch (err) { return { ok: false, allow: false, device_token: '', message: '环境检测失败：' + err.message }; }
+});
+
+// v17.16.0 小程序 VSBridge 轻量 IPC：toast 与窗口级深色模式
+ipcMain.on('miniapp-toast', (e, msg) => {
+  console.log('[VS] ' + msg);
+});
+ipcMain.on('miniapp-set-theme', (e, mode) => {
+  try {
+    if (mode === 'dark') nativeTheme.themeSource = 'dark';
+    else if (mode === 'light') nativeTheme.themeSource = 'light';
+    else nativeTheme.themeSource = 'system';
+  } catch (err) { /* 老版本 Electron 不支持 themeSource 时忽略 */ }
 });
 
 // 打开小程序独立窗口（类微信小程序容器）
