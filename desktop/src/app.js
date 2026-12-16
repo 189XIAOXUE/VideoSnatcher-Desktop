@@ -4,7 +4,8 @@ const api = require('./api.js');
 
 const $ = id => document.getElementById(id);
 let ME = null;
-let CAPTCHA = null;
+let CAPTCHA = null;      // 登录验证码
+let REG_CAPTCHA = null;  // 注册验证码
 let currentChatTarget = null;
 let CONV_CACHE = [];
 
@@ -18,17 +19,129 @@ function esc(s) {
 }
 
 // ---------------- 登录 ----------------
-async function loadCaptcha() {
-  const r = await api.captchaChallenge();
-  if (r && r.cid) {
-    CAPTCHA = r;
-    $('lgCapQ').textContent = r.question || r.prompt || r.text || '点我换题';
-    $('lgCapQ').title = '点击更换验证码';
-  } else {
-    $('lgCapQ').textContent = '验证码加载失败，点击重试';
+// 验证码加载：带自动重试（服务短暂不可用时自恢复），仍失败则显示可点击重试。
+let _capLoading = false;
+async function loadCaptcha(retries = 2) {
+  if (_capLoading) return;
+  _capLoading = true;
+  const q = $('lgCapQ');
+  if (retries === 2) q.textContent = '验证码加载中…';
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const r = await api.captchaChallenge();
+      if (r && r.cid) {
+        CAPTCHA = r;
+        // type=3 滑块题没有 question，用友好提示代替，避免显示空白/英文
+        q.textContent = r.question || r.prompt || r.text || '滑块验证 · 点我换题';
+        q.title = '点击更换验证码';
+        _capLoading = false;
+        return true;
+      }
+    } catch (e) { /* 网络抖动，重试 */ }
+    if (i < retries) await new Promise(res => setTimeout(res, 900 * (i + 1)));
   }
+  CAPTCHA = null;
+  q.textContent = '验证码加载失败 · 点击重试';
+  q.title = '点击重新加载验证码';
+  _capLoading = false;
+  return false;
 }
-$('lgCapQ').addEventListener('click', loadCaptcha);
+$('lgCapQ').addEventListener('click', () => loadCaptcha());
+
+// 注册页验证码（与登录独立，避免两处相互覆盖题面）
+let _regCapLoading = false;
+async function loadRegCaptcha(retries = 2) {
+  if (_regCapLoading) return;
+  _regCapLoading = true;
+  const q = $('rgCapQ');
+  if (retries === 2) q.textContent = '验证码加载中…';
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const r = await api.captchaChallenge();
+      if (r && r.cid) {
+        REG_CAPTCHA = r;
+        q.textContent = r.question || r.prompt || r.text || '滑块验证 · 点我换题';
+        q.title = '点击更换验证码';
+        _regCapLoading = false;
+        return true;
+      }
+    } catch (e) {}
+    if (i < retries) await new Promise(res => setTimeout(res, 900 * (i + 1)));
+  }
+  REG_CAPTCHA = null;
+  q.textContent = '验证码加载失败 · 点击重试';
+  _regCapLoading = false;
+  return false;
+}
+$('rgCapQ').addEventListener('click', () => loadRegCaptcha());
+
+// 登录 / 注册界面切换
+$('toRegister').addEventListener('click', () => {
+  $('login').style.display = 'none';
+  $('register').style.display = 'flex';
+  $('rgErr').textContent = '';
+  $('rgCap').value = '';
+  loadRegCaptcha();
+});
+$('toLogin').addEventListener('click', () => {
+  $('register').style.display = 'none';
+  $('login').style.display = 'flex';
+  $('lgErr').textContent = '';
+  loadCaptcha();
+});
+
+// 注册提交：人机验证 → 桌面环境检测 → 注册（服务端跳过 Android 设备检测）
+$('rgBtn').addEventListener('click', async () => {
+  const username = $('rgUser').value.trim();
+  const nickname = $('rgNick').value.trim();
+  const pass = $('rgPass').value, pass2 = $('rgPass2').value;
+  const email = $('rgEmail').value.trim(), reason = $('rgReason').value.trim();
+  const ans = $('rgCap').value.trim();
+  const err = $('rgErr');
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) { err.textContent = '用户名需 3-32 位字母/数字/下划线'; return; }
+  if (!nickname) { err.textContent = '请填写昵称'; return; }
+  if (pass.length < 6) { err.textContent = '密码至少 6 位'; return; }
+  if (pass !== pass2) { err.textContent = '两次密码不一致'; return; }
+  if (!REG_CAPTCHA || !ans) { err.textContent = '请完成人机验证'; return; }
+  $('rgBtn').disabled = true; err.textContent = '校验中…';
+  const cv = await api.captchaVerify(REG_CAPTCHA.cid, ans);
+  if (!cv || !cv.verify_token) {
+    err.textContent = (cv && cv.message) || '人机验证失败，请重试';
+    $('rgBtn').disabled = false; loadRegCaptcha(); return;
+  }
+  err.textContent = '正在检测设备环境…';
+  const env = await api.deviceAssess('register');
+  if (!env || !env.device_token) {
+    err.textContent = (env && env.message) || '设备环境检测失败，请重试';
+    $('rgBtn').disabled = false; loadRegCaptcha(); return;
+  }
+  if (env.allow === false) {
+    err.textContent = '设备环境未通过：' + (env.message || '安全风险');
+    $('rgBtn').disabled = false; loadRegCaptcha(); return;
+  }
+  err.textContent = '提交注册…';
+  const r = await api.register(username, pass, cv.verify_token, nickname, {
+    email, reason, device_token: env.device_token,
+  });
+  $('rgBtn').disabled = false;
+  if (!r || !r.ok) {
+    err.textContent = (r && r.message) || '注册失败，请重试'; loadRegCaptcha(); return;
+  }
+  // 注册成功：待审核账号提示联系管理员；已自动放行则直接带入登录
+  const auto = !!r.auto_approve;
+  if (auto && r.user) {
+    api.setToken(r.token || (r.user && r.user.token) || '');
+    await ipcRenderer.invoke('save-token', api.getToken());
+    ME = r.user; enterApp();
+  } else {
+    toast('注册成功，账号待管理员审核后即可登录');
+    $('register').style.display = 'none';
+    $('login').style.display = 'flex';
+    $('lgUser').value = username;
+    $('lgErr').textContent = '';
+    loadCaptcha();
+  }
+});
 
 $('lgBtn').addEventListener('click', async () => {
   const u = $('lgUser').value.trim(), p = $('lgPass').value, ans = $('lgCap').value.trim();
@@ -40,7 +153,18 @@ $('lgBtn').addEventListener('click', async () => {
     $('lgErr').textContent = (cv && cv.message) || '人机验证失败，请重试';
     $('lgBtn').disabled = false; loadCaptcha(); return;
   }
-  const r = await api.login(u, p, cv.verify_token);
+  // 桌面端环境检测（与 Android 对等：功能不变，仅平台适配）
+  $('lgErr').textContent = '正在检测设备环境…';
+  const env = await api.deviceAssess('login');
+  if (!env || !env.device_token) {
+    $('lgErr').textContent = (env && env.message) || '设备环境检测失败，请重试';
+    $('lgBtn').disabled = false; loadCaptcha(); return;
+  }
+  if (env.allow === false) {
+    $('lgErr').textContent = '设备环境未通过：' + (env.message || '安全风险');
+    $('lgBtn').disabled = false; loadCaptcha(); return;
+  }
+  const r = await api.login(u, p, cv.verify_token, env.device_token);
   $('lgBtn').disabled = false;
   if (!r || !r.ok) {
     $('lgErr').textContent = (r && r.message) || '登录失败'; loadCaptcha(); return;

@@ -36,6 +36,8 @@ input,textarea{font-family:inherit;outline:none}
 .btn.danger{background:linear-gradient(135deg,#E6495D,#FF6B81)}
 .btn.green{background:linear-gradient(135deg,#12B886,#2DD4A7)}
 .login-err{color:var(--red);font-size:12px;min-height:18px;margin-top:6px;text-align:center}
+.auth-switch{text-align:center;font-size:12px;color:var(--sub);margin-top:14px}.auth-switch a{color:var(--blue);cursor:pointer;font-weight:700;text-decoration:none}.auth-switch a:hover{text-decoration:underline}
+#register{background:rgba(6,11,24,.55)}
 
 /* 主框架 */
 #app{display:none;height:100vh}
@@ -109,6 +111,28 @@ input,textarea{font-family:inherit;outline:none}
     </div>
     <button class="btn" id="lgBtn">登 录</button>
     <div class="login-err" id="lgErr"></div>
+    <div class="auth-switch">还没有账号？<a href="javascript:;" id="toRegister">立即注册</a></div>
+  </div>
+</div>
+
+<!-- 注册 -->
+<div id="register" style="display:none">
+  <div class="login-card">
+    <div class="login-logo">◈</div>
+    <div class="login-title">注册新账号</div>
+    <div class="login-sub">填写信息创建你的 VideoSnatcher 账号</div>
+    <div class="field"><label>用户名（登录用）</label><input id="rgUser" placeholder="字母数字组合，如 zhangsan01" autocomplete="username"></div>
+    <div class="field"><label>昵称</label><input id="rgNick" placeholder="你的显示名称"></div>
+    <div class="field"><label>密码</label><input id="rgPass" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
+    <div class="field"><label>确认密码</label><input id="rgPass2" type="password" placeholder="再次输入密码" autocomplete="new-password"></div>
+    <div class="field"><label>邮箱（选填）</label><input id="rgEmail" placeholder="用于找回账号" autocomplete="email"></div>
+    <div class="field"><label>申请理由（选填，有助于审核通过）</label><input id="rgReason" placeholder="简单说明用途"></div>
+    <div class="field"><label>人机验证（点击题目可换一题）</label>
+      <div class="captcha-row"><input id="rgCap" placeholder="输入验证答案"><div class="captcha-q" id="rgCapQ">加载中…</div></div>
+    </div>
+    <button class="btn" id="rgBtn">注 册</button>
+    <div class="login-err" id="rgErr"></div>
+    <div class="auth-switch">已有账号？<a href="javascript:;" id="toLogin">返回登录</a></div>
   </div>
 </div>
 

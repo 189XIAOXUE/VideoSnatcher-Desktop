@@ -1,6 +1,6 @@
 {
   "name": "videosnatcher-desktop",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "VideoSnatcher 桌面版 - 连接现有服务端的全功能桌面客户端",
   "main": "src/main.js",
   "scripts": {
@@ -27,6 +27,12 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "VideoSnatcher-v${version}-windows-${arch}.${ext}"
@@ -36,6 +42,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "VideoSnatcher-v${version}-windows-portable.exe"
     },
     "files": [
       "src/**/*",

@@ -3,21 +3,25 @@
  * Electron 主进程：窗口管理 + 更新检测（GitHub + 现有后台版本体系）+ IPC 桥接。
  * 桌面端连接现有公网服务端，复用账号/加密/API；界面与安卓端完全不同。
  */
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, screen } = require('electron');
 const path = require('path');
 const https = require('https');
+const desktopEnv = require('./desktop_env.js');
+const { sealJson, unsealJson } = require('./crypto.js');
 
 let mainWindow = null;
 const SERVER = 'https://abe7b179aee656a4c.app.workbuddy.host';
 const SHARECODE = 'BAER2E7THR';
 // GitHub 更新源（桌面端版本检测优先走这里；同时兼容后台 version.json 体系）
-const GITHUB_REPO = '189XIAOXUE/VideoSnatcher-Desktop'; // 桌面端专用更新仓库（Release 提供 NSIS 安装包）
+const GITHUB_REPO = 'videosnatcher/desktop-releases'; // 占位：实际仓库地址可在配置中覆盖
 
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200, height: 820, minWidth: 960, minHeight: 640,
     title: 'VideoSnatcher 桌面版',
     backgroundColor: '#0B1224',
+    icon: path.join(__dirname, 'icon.ico'),   // v1.6.1 专属应用图标
+    autoHideMenuBar: true,                    // 隐藏系统菜单栏（File/Edit/View…）
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
@@ -26,6 +30,7 @@ function createWindow() {
     },
     show: false,
   });
+  mainWindow.setMenuBarVisibility(false);
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
@@ -46,6 +51,56 @@ function httpsGet(url, headers = {}) {
   });
 }
 
+/** HTTPS POST（请求体 AES 加密，响应按需解密）。 */
+function httpsPostJson(url, obj, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(sealJson(obj || {})));
+    const h = Object.assign({
+      'Content-Type': 'application/json',
+      'X-Enc': '1', 'X-Client': 'desktop',
+      'Content-Length': body.length,
+    }, headers);
+    const req = https.request(url, { method: 'POST', headers: h }, res => {
+      let buf = '';
+      res.on('data', d => buf += d);
+      res.on('end', () => {
+        let data = null;
+        try {
+          const j = JSON.parse(buf);
+          data = (res.headers['x-enc-response'] === '1' && j.__enc) ? unsealJson(j) : j;
+        } catch (e) { data = { ok: false, message: '响应解析失败' }; }
+        resolve({ status: res.statusCode, headers: res.headers, data });
+      });
+    });
+    req.on('error', reject);
+    req.write(body); req.end();
+  });
+}
+
+/** 桌面端设备环境检测：采集桌面信号 → 调用服务端 assess/desktop → 返回 device_token。 */
+async function deviceAssess(purpose) {
+  const primary = screen.getPrimaryDisplay();
+  const signals = desktopEnv.collect({
+    screen: primary ? {
+      width: primary.bounds.width, height: primary.bounds.height,
+      scaleFactor: primary.scaleFactor,
+    } : {},
+  });
+  const url = SERVER + '/api/device/security/assess/desktop?sharecode=' + SHARECODE;
+  const r = await httpsPostJson(url, {
+    signals, purpose: purpose || 'register',
+    terms: ['user_agreement', 'privacy_policy'],
+  });
+  const d = r.data || {};
+  return {
+    ok: !!(d.ok && d.device_token),
+    allow: !!d.allow,
+    device_token: d.device_token || '',
+    level: d.level || '', score: d.score || 0,
+    message: d.message || '', missing_terms: d.missing_terms || [],
+  };
+}
+
 /** 更新检测：优先 GitHub Releases，失败回退现有后台 version.json（desktop 平台）。 */
 async function checkUpdate() {
   const current = app.getVersion();
@@ -58,10 +113,7 @@ async function checkUpdate() {
     if (r.status === 200) {
       const rel = JSON.parse(r.body);
       const ver = String(rel.tag_name || '').replace(/^v/i, '');
-      // 只认 NSIS 安装包(windows-x64.exe)，排除 portable 免安装版，确保用户下到安装版
-      const assets = rel.assets || [];
-      const asset = assets.find(a => /windows-x64\.exe$/i.test(a.name))
-                 || assets.find(a => /\.exe$/i.test(a.name) && !/portable/i.test(a.name));
+      const asset = (rel.assets || []).find(a => /windows.*\.exe$/i.test(a.name) || /\.exe$/i.test(a.name));
       if (ver && asset) info = { latest: ver, url: asset.browser_download_url, notes: rel.body || '', source: 'github' };
     }
   } catch (e) { /* GitHub 不可达，回退后台 */ }
@@ -119,6 +171,14 @@ ipcMain.handle('confirm', async (e, { title, message }) => {
   });
   return r.response === 1;
 });
+// 桌面端设备环境检测（与 Android 分开采集、同一引擎评估）
+ipcMain.handle('device-assess', async (e, purpose) => {
+  try { return await deviceAssess(purpose); }
+  catch (err) { return { ok: false, allow: false, device_token: '', message: '环境检测失败：' + err.message }; }
+});
+
+// 彻底移除 Electron 默认英文菜单（File/Edit/View/Window/Help）
+Menu.setApplicationMenu(null);
 
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

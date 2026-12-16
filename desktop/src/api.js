@@ -28,6 +28,9 @@ async function request(method, path, body, opts = {}) {
     'X-Request-Id': 'vs-desktop-api',
   };
   if (TOKEN) headers['X-Auth-Token'] = TOKEN;
+  // 桌面客户端标识：服务端据此在注册时跳过 Android 设备环境检测（安全级别同桌面登录）
+  headers['X-Client'] = 'desktop';
+  if (opts.headers) Object.assign(headers, opts.headers);
   const init = { method, headers };
   if (method === 'POST') {
     init.body = JSON.stringify(sealJson(body || {}));
@@ -50,19 +53,31 @@ async function request(method, path, body, opts = {}) {
   return data || { ok: false, message: '空响应' };
 }
 
+const { ipcRenderer } = require('electron');
+
 const api = {
   setToken, getToken, request,
   get: (p, o) => request('GET', p, null, o),
   post: (p, b, o) => request('POST', p, b, o),
+  // 触发主进程采集桌面环境信号并换取 device_token（purpose: register/login）
+  deviceAssess: (purpose) => ipcRenderer.invoke('device-assess', purpose),
 
   // 认证（桌面端专用通道：人机验证 + 密码，跳过 Android 设备检测）
   captchaChallenge: () => request('GET', '/api/captcha/challenge'),
   captchaVerify: (cid, answer) => request('POST', '/api/captcha/verify', { cid, answer }),
-  login: (username, password, verifyToken) =>
+  login: (username, password, verifyToken, deviceToken) =>
     request('POST', '/api/auth/login/desktop', {
-      username, password, verify_token: verifyToken || '', device: 'Windows Desktop',
+      username, password, verify_token: verifyToken || '',
+      device_token: deviceToken || '', device: 'Windows Desktop',
     }),
   me: () => request('GET', '/api/auth/me'),
+  // 桌面端专用注册：人机验证 + 密码 + 昵称，服务端跳过 Android 设备检测
+  register: (username, password, verifyToken, nickname, extra) =>
+    request('POST', '/api/auth/register', Object.assign({
+      username, password, verify_token: verifyToken || '',
+      nickname: nickname || username, client: 'desktop',
+      agreement_version: 'desktop-1.6', terms: true,
+    }, extra || {})),
 
   // 聊天
   conversations: () => request('GET', '/api/chat/conversations'),
