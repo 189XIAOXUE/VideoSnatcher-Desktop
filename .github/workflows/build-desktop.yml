@@ -1,0 +1,86 @@
+name: Build & Release VideoSnatcher Desktop
+
+# 仅桌面端专用仓库使用；监听桌面源码变更与版本 tag，构建 NSIS 安装包并发布到 Releases。
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/build-desktop.yml'
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建 Windows NSIS 安装包
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 安装依赖
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: 构建 NSIS 安装包 (electron-builder)
+        working-directory: desktop
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: 生成 SHA256 校验清单
+        working-directory: desktop
+        run: |
+          $files = Get-ChildItem dist -Filter *.exe
+          $lines = $files | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          }
+          $lines | Out-File -FilePath dist/SHA256SUMS.txt -Encoding utf8
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoSnatcher-Desktop-windows-x64
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap
+            desktop/dist/latest.yml
+            desktop/dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: 发布到 GitHub Releases
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: VideoSnatcher-Desktop-windows-x64
+          path: artifacts
+
+      - name: 发布 Release（仅 NSIS 安装包）
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.exe
+            artifacts/*-x64.exe
+            artifacts/SHA256SUMS.txt
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

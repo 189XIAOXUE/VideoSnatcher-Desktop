@@ -1,0 +1,331 @@
+'use strict';
+const { ipcRenderer } = require('electron');
+const api = require('./api.js');
+
+const $ = id => document.getElementById(id);
+let ME = null;
+let CAPTCHA = null;
+let currentChatTarget = null;
+let CONV_CACHE = [];
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._timer); t._timer = setTimeout(() => t.style.display = 'none', 2600);
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+// ---------------- 登录 ----------------
+async function loadCaptcha() {
+  const r = await api.captchaChallenge();
+  if (r && r.cid) {
+    CAPTCHA = r;
+    $('lgCapQ').textContent = r.question || r.prompt || r.text || '点我换题';
+    $('lgCapQ').title = '点击更换验证码';
+  } else {
+    $('lgCapQ').textContent = '验证码加载失败，点击重试';
+  }
+}
+$('lgCapQ').addEventListener('click', loadCaptcha);
+
+$('lgBtn').addEventListener('click', async () => {
+  const u = $('lgUser').value.trim(), p = $('lgPass').value, ans = $('lgCap').value.trim();
+  if (!u || !p) { $('lgErr').textContent = '请填写账号和密码'; return; }
+  if (!CAPTCHA || !ans) { $('lgErr').textContent = '请完成人机验证'; return; }
+  $('lgBtn').disabled = true; $('lgErr').textContent = '登录中…';
+  const cv = await api.captchaVerify(CAPTCHA.cid, ans);
+  if (!cv || !cv.verify_token) {
+    $('lgErr').textContent = (cv && cv.message) || '人机验证失败，请重试';
+    $('lgBtn').disabled = false; loadCaptcha(); return;
+  }
+  const r = await api.login(u, p, cv.verify_token);
+  $('lgBtn').disabled = false;
+  if (!r || !r.ok) {
+    $('lgErr').textContent = (r && r.message) || '登录失败'; loadCaptcha(); return;
+  }
+  api.setToken(r.token || (r.user && r.user.token) || '');
+  await ipcRenderer.invoke('save-token', api.getToken());
+  ME = r.user || {};
+  enterApp();
+});
+
+function enterApp() {
+  $('login').style.display = 'none';
+  $('app').style.display = 'block';
+  $('myName').textContent = ME.nickname || ME.username || '用户';
+  $('myRole').textContent = ME.role_label || ME.role || '';
+  $('myAvatar').textContent = (ME.nickname || ME.username || 'U').slice(0, 1).toUpperCase();
+  const isAdmin = ['admin', 'super_admin', '3', 3].includes(ME.role) || ME.role_level >= 2;
+  $('navAdmin').style.display = isAdmin ? 'flex' : 'none';
+  navigate('dashboard');
+}
+
+$('btnLogout').addEventListener('click', async () => {
+  await ipcRenderer.invoke('clear-token');
+  api.setToken(''); ME = null;
+  $('app').style.display = 'none'; $('login').style.display = 'flex';
+  $('lgErr').textContent = ''; loadCaptcha();
+});
+
+// ---------------- 导航 ----------------
+const TITLES = { dashboard: '概览', chat: '消息', campus: '校园墙', market: '交易区', admin: '后台管理' };
+$('nav').addEventListener('click', e => {
+  const item = e.target.closest('.nav-item');
+  if (!item) return;
+  navigate(item.dataset.page);
+});
+function navigate(page) {
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === page));
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+  $('pageTitle').textContent = TITLES[page] || page;
+  const loaders = { dashboard: loadDashboard, chat: loadChat, campus: loadCampus, market: loadMarket, admin: loadAdmin };
+  if (loaders[page]) loaders[page]();
+}
+
+// ---------------- 概览 ----------------
+async function loadDashboard() {
+  const el = $('page-dashboard');
+  el.innerHTML = '<div class="empty">加载中…</div>';
+  const [stats, market] = await Promise.all([api.adminStats(), api.marketFeed()]);
+  const cards = [
+    { v: stats && stats.ok ? (stats.total_users ?? '—') : '—', l: '系统用户数', c: 'var(--blue)' },
+    { v: stats && stats.ok ? (stats.pending_users ?? '—') : '—', l: '待审查用户', c: 'var(--gold)' },
+    { v: stats && stats.ok ? (stats.pending_appeals ?? '—') : '—', l: '待处理申诉', c: 'var(--red)' },
+    { v: market && market.ok ? market.items.length : '—', l: '在售商品', c: 'var(--green)' },
+  ];
+  el.innerHTML = `
+    <div class="page-head"><div><h2>工作台概览</h2><div class="desc">VideoSnatcher 桌面版 · 连接公网服务端</div></div></div>
+    <div class="grid c4">${cards.map(c => `<div class="card stat"><div class="v" style="color:${c.c}">${esc(c.v)}</div><div class="l">${c.l}</div></div>`).join('')}</div>
+    <div class="grid c2" style="margin-top:18px">
+      <div class="card"><h3 style="font-size:15px;margin-bottom:14px">快捷入口</h3>
+        <div class="row">
+          <button class="btn sm" onclick="navigate('chat')">💬 打开消息</button>
+          <button class="btn sm" onclick="navigate('campus')">🏫 校园墙</button>
+          <button class="btn sm" onclick="navigate('market')">🛒 交易区</button>
+        </div>
+      </div>
+      <div class="card"><h3 style="font-size:15px;margin-bottom:14px">系统状态</h3>
+        <div style="color:var(--sub);font-size:13px;line-height:1.9">
+          <div>连接：✅ 公网服务端正常</div>
+          <div>传输：AES-256-GCM 加密</div>
+          <div>桌面端版本：v1.6.0</div>
+        </div>
+      </div>
+    </div>`;
+}
+
+// ---------------- 消息 ----------------
+async function loadChat() {
+  const el = $('page-chat');
+  el.innerHTML = `<div class="chat-layout">
+    <div class="conv-list" id="convList"><div class="empty">加载会话…</div></div>
+    <div class="chat-win">
+      <div class="chat-head" id="chatHead">选择一个会话开始聊天</div>
+      <div class="chat-msg" id="chatMsg"><div class="empty">暂无消息</div></div>
+      <div class="chat-input"><input id="chatText" placeholder="输入消息，回车发送"><button class="btn sm" id="chatSend">发送</button></div>
+    </div>
+  </div>`;
+  const r = await api.conversations();
+  CONV_CACHE = (r && r.conversations) || (r && r.list) || [];
+  renderConvs();
+  $('chatSend').addEventListener('click', sendChat);
+  $('chatText').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+}
+function renderConvs() {
+  const box = $('convList');
+  if (!box) return;
+  if (!CONV_CACHE.length) { box.innerHTML = '<div class="empty">暂无会话</div>'; return; }
+  box.innerHTML = CONV_CACHE.map((c, i) => {
+    const name = c.nickname || c.username || c.other || c.name || '会话';
+    const last = c.last_message || c.preview || c.text || '';
+    return `<div class="conv ${currentChatTarget === name ? 'on' : ''}" data-i="${i}"><div class="n">${esc(name)}</div><div class="p">${esc(last)}</div></div>`;
+  }).join('');
+  box.querySelectorAll('.conv').forEach(el => el.addEventListener('click', () => {
+    const c = CONV_CACHE[+el.dataset.i];
+    currentChatTarget = c.username || c.other || c.nickname || c.name;
+    $('chatHead').textContent = '与 ' + (c.nickname || currentChatTarget) + ' 的对话';
+    renderConvs(); loadMessages(currentChatTarget);
+  }));
+}
+async function loadMessages(target) {
+  const box = $('chatMsg');
+  const r = await api.messages(target);
+  const msgs = (r && r.messages) || (r && r.list) || [];
+  if (!msgs.length) { box.innerHTML = '<div class="empty">暂无消息</div>'; return; }
+  box.innerHTML = msgs.map(m => {
+    const mine = m.mine || (m.from && m.from === ME.username);
+    return `<div class="msg ${mine ? 'me' : 'other'}">${esc(m.text || m.content || '')}</div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+async function sendChat() {
+  const input = $('chatText');
+  const text = input.value.trim();
+  if (!text || !currentChatTarget) { toast('请选择会话并输入消息'); return; }
+  input.value = '';
+  const r = await api.sendMessage(currentChatTarget, text);
+  if (!r || !r.ok) toast((r && r.message) || '发送失败');
+  else loadMessages(currentChatTarget);
+}
+
+// ---------------- 校园墙 ----------------
+async function loadCampus() {
+  const el = $('page-campus');
+  el.innerHTML = '<div class="empty">加载中…</div>';
+  const r = await api.campusFeed();
+  const posts = (r && r.posts) || [];
+  el.innerHTML = `
+    <div class="page-head"><div><h2>🏫 校园墙</h2><div class="desc">${esc(r && r.config ? r.config.notice : '')}</div></div>
+      <button class="btn sm" id="campusPublishBtn">＋ 发布动态</button></div>
+    <div id="campusFeed">${posts.length ? posts.map(p => itemCard(p)).join('') : '<div class="empty">暂无动态</div>'}</div>`;
+  $('campusPublishBtn').addEventListener('click', () => {
+    showModal('发布动态', `<div class="field"><label>内容</label><textarea id="cpText" rows="5" placeholder="分享你的校园生活…"></textarea></div>`,
+      async () => {
+        const text = $('cpText').value.trim();
+        if (!text) { toast('请输入内容'); return false; }
+        const r = await api.campusPublish(text);
+        toast(r && r.ok ? '发布成功' : ((r && r.message) || '失败'));
+        return !!(r && r.ok);
+      }, () => loadCampus());
+  });
+  el.querySelectorAll('[data-like]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.campusLike(b.dataset.like);
+    if (r && r.ok) loadCampus();
+  }));
+}
+function itemCard(p) {
+  return `<div class="item"><div class="thumb" style="background:linear-gradient(135deg,var(--blue),var(--purple))">📝</div>
+    <div class="meta"><div class="t">${esc(p.author_nickname || p.author || '匿名')}</div><div class="d">${esc(p.text || '')}</div></div>
+    <button class="btn sm ghost" data-like="${esc(p.id)}">♡ ${p.like_count || 0}</button></div>`;
+}
+
+// ---------------- 交易区 ----------------
+let MARKET_CAT = '全部';
+const CAT_ICON = { '教材书籍': '📚', '数码电子': '💻', '生活用品': '🧴', '票券卡证': '🎫', '服饰美妆': '👕', '其他': '📦' };
+async function loadMarket() {
+  const el = $('page-market');
+  el.innerHTML = '<div class="empty">加载中…</div>';
+  const r = await api.marketFeed(MARKET_CAT === '全部' ? '' : MARKET_CAT);
+  const items = (r && r.items) || [];
+  const cats = ['全部', '教材书籍', '数码电子', '生活用品', '票券卡证', '服饰美妆', '其他'];
+  el.innerHTML = `
+    <div class="page-head"><div><h2>🛒 校园交易区</h2><div class="desc">发布后 AI 审核，通过自动上架</div></div>
+      <div class="row"><button class="btn sm ghost" id="myPostBtn">我的发布</button><button class="btn sm" id="mkPublishBtn">＋ 发布交易</button></div></div>
+    <div class="row" style="margin-bottom:16px">${cats.map(c => `<div class="chip ${c === MARKET_CAT ? 'on' : ''}" data-cat="${c}">${c}</div>`).join('')}</div>
+    <div id="mkFeed">${items.length ? items.map(mkCard).join('') : '<div class="empty">暂无在售商品</div>'}</div>`;
+  el.querySelectorAll('[data-cat]').forEach(c => c.addEventListener('click', () => { MARKET_CAT = c.dataset.cat; loadMarket(); }));
+  $('mkPublishBtn').addEventListener('click', showMarketPublish);
+  $('myPostBtn').addEventListener('click', showMyMarket);
+}
+function mkCard(it) {
+  const sold = it.status === 'sold';
+  return `<div class="item"><div class="thumb" style="background:linear-gradient(135deg,var(--blue),var(--green))">${CAT_ICON[it.category] || '📦'}</div>
+    <div class="meta"><div class="t">${esc(it.title)}</div><div class="d">${esc(it.condition || '')} · ${esc(it.author_nickname || '')}</div></div>
+    <div class="price">¥ ${it.price}${sold ? ' <span style="color:var(--muted);font-size:11px">已售</span>' : ''}</div></div>`;
+}
+function showMarketPublish() {
+  showModal('发布交易', `
+    <div class="field"><label>商品标题</label><input id="mkTitle" placeholder="如：九成新单反相机"></div>
+    <div class="field"><label>描述</label><textarea id="mkDesc" rows="3" placeholder="成色、使用情况…"></textarea></div>
+    <div class="row"><div class="field" style="flex:1"><label>价格（元）</label><input id="mkPrice" type="number" placeholder="0"></div>
+    <div class="field" style="flex:1"><label>成色</label><select id="mkCond" style="width:100%;background:#0E1830;border:1px solid var(--line);border-radius:10px;padding:11px;color:var(--text)"><option>全新</option><option>九成新</option><option>八成新</option><option selected>二手</option></select></div></div>
+    <div class="field"><label>分类</label><select id="mkCat" style="width:100%;background:#0E1830;border:1px solid var(--line);border-radius:10px;padding:11px;color:var(--text)">${['教材书籍','数码电子','生活用品','票券卡证','服饰美妆','其他'].map(c=>`<option>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>联系方式（选填）</label><input id="mkContact" placeholder="站内私信优先"></div>`,
+    async () => {
+      const title = $('mkTitle').value.trim(), price = $('mkPrice').value.trim();
+      if (!title || !price) { toast('请填写标题和价格'); return false; }
+      const r = await api.marketPublish({
+        title, desc: $('mkDesc').value.trim(), price: parseInt(price),
+        condition: $('mkCond').value, category: $('mkCat').value, contact: $('mkContact').value.trim(), images: [],
+      });
+      toast(r && r.ok ? '发布成功，可在「我的发布」查看审核进度' : ((r && r.message) || '失败'));
+      return !!(r && r.ok);
+    }, () => loadMarket());
+}
+async function showMyMarket() {
+  const r = await api.marketMy();
+  const items = (r && r.items) || [];
+  const label = { reviewing: '审核中', onsale: '在售', manual: '待人工审核', rejected: '未通过', offshell: '已下架', sold: '已售' };
+  const body = items.length ? items.map(i => `<div class="item"><div class="meta"><div class="t">${esc(i.title)}</div>
+    <div class="d">状态：${label[i.status] || i.status}${i.audit_reason ? ' · ' + esc(i.audit_reason) : ''}</div></div>
+    <div class="price">¥ ${i.price}</div></div>`).join('') : '<div class="empty">你还没有发布交易帖</div>';
+  showModal('我的发布 · 审核进度', body, null, null, true);
+}
+
+// ---------------- 后台管理 ----------------
+async function loadAdmin() {
+  const el = $('page-admin');
+  el.innerHTML = '<div class="empty">加载中…</div>';
+  const [stats, market, campuses] = await Promise.all([api.adminStats(), api.adminMarketList(''), api.adminCampusList()]);
+  el.innerHTML = `
+    <div class="page-head"><div><h2>🛡️ 后台管理</h2><div class="desc">交易区审核 · 校区管理 · 数据概览</div></div></div>
+    <div class="grid c4">
+      <div class="card stat"><div class="v" style="color:var(--gold)">${market && market.ok ? (market.items||[]).filter(i=>i.status==='reviewing'||i.status==='manual').length : '—'}</div><div class="l">交易待审核</div></div>
+      <div class="card stat"><div class="v" style="color:var(--green)">${market && market.ok ? (market.items||[]).filter(i=>i.status==='onsale').length : '—'}</div><div class="l">交易在售</div></div>
+      <div class="card stat"><div class="v" style="color:var(--blue)">${campuses && campuses.ok ? (campuses.campuses||[]).length : '—'}</div><div class="l">校区数量</div></div>
+      <div class="card stat"><div class="v" style="color:var(--purple)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
+    </div>
+    <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
+      <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
+    </div>`;
+  el.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMarketReview(b.dataset.approve, b.dataset.approve === '1', '');
+    toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
+  }));
+  el.querySelectorAll('[data-shelf]').forEach(b => b.addEventListener('click', async () => {
+    const r = await api.adminMarketShelf(b.dataset.shelf, b.dataset.shelf === '1', '');
+    toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
+  }));
+}
+function adminMkRow(i) {
+  const label = { reviewing: '审核中', onsale: '在售', manual: '待人工', offshell: '已下架' }[i.status] || i.status;
+  let btns = '';
+  if (i.status === 'reviewing' || i.status === 'manual') btns = `<button class="btn sm green" data-approve="1" data-id="${i.id}">通过</button><button class="btn sm danger" data-approve="0" data-id="${i.id}">拒绝</button>`;
+  else if (i.status === 'onsale') btns = `<button class="btn sm danger" data-shelf="0" data-id="${i.id}">下架</button>`;
+  else if (i.status === 'offshell') btns = `<button class="btn sm green" data-shelf="1" data-id="${i.id}">上架</button>`;
+  return `<div class="item"><div class="meta"><div class="t">${esc(i.title)} <span class="tag" style="color:var(--gold)">${label}</span></div>
+    <div class="d">¥${i.price} · ${esc(i.author)} · ${esc(i.category||'')}</div></div>${btns}</div>`;
+}
+
+// ---------------- 通用弹窗 ----------------
+function showModal(title, body, onOk, onDone, readOnly) {
+  const box = $('modalBox');
+  box.innerHTML = `<h3>${esc(title)}</h3><div>${body}</div>
+    <div class="modal-foot">${readOnly ? '<button class="btn" id="mdClose">关闭</button>' : '<button class="btn ghost" id="mdCancel">取消</button><button class="btn" id="mdOk">确定</button>'}</div>`;
+  $('modal').classList.add('show');
+  const close = () => $('modal').classList.remove('show');
+  if (readOnly) { $('mdClose').addEventListener('click', close); return; }
+  $('mdCancel').addEventListener('click', close);
+  $('mdOk').addEventListener('click', async () => {
+    const ok = onOk ? await onOk() : true;
+    if (ok) { close(); if (onDone) onDone(); }
+  });
+}
+
+// ---------------- 更新提示 ----------------
+ipcRenderer.on('update-available', (e, info) => {
+  const pill = $('updatePill');
+  pill.style.display = 'block';
+  pill.textContent = `v${info.latest} 可用`;
+  pill.onclick = () => showModal('发现新版本', `<div style="line-height:1.8;color:var(--sub)">
+    <div>当前版本：v1.6.0</div><div>最新版本：v${esc(info.latest)}</div>
+    <div style="margin-top:10px">${esc((info.notes || '').slice(0, 400))}</div></div>`,
+    async () => { if (info.url) await ipcRenderer.invoke('open-external', info.url); return true; },
+    null);
+});
+ipcRenderer.on('update-none', () => { $('updatePill').style.display = 'none'; });
+
+// ---------------- 启动 ----------------
+(async function init() {
+  $('verLabel').textContent = 'v' + await ipcRenderer.invoke('app-version');
+  const saved = await ipcRenderer.invoke('load-token');
+  if (saved) {
+    api.setToken(saved);
+    const me = await api.me();
+    if (me && me.ok && me.user) { ME = me.user; enterApp(); return; }
+    await ipcRenderer.invoke('clear-token');
+  }
+  loadCaptcha();
+})();

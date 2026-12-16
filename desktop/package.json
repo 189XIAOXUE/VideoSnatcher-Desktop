@@ -1,0 +1,37 @@
+{
+  "name": "videosnatcher-desktop",
+  "version": "1.6.0",
+  "description": "VideoSnatcher 桌面版 - 连接现有服务端的全功能桌面客户端",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64",
+    "dist:dir": "electron-builder --win --x64 --dir"
+  },
+  "author": "VideoSnatcher",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "28.3.3",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "com.videosnatcher.desktop",
+    "productName": "VideoSnatcher",
+    "directories": { "output": "dist" },
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ],
+      "artifactName": "VideoSnatcher-v${version}-windows-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "portable": { "artifactName": "VideoSnatcher-v${version}-windows-portable.exe" },
+    "files": ["src/**/*", "package.json"]
+  }
+}

@@ -1,0 +1,95 @@
+'use strict';
+/**
+ * 渲染进程 API 客户端：连接现有公网服务端，复用 AES-256-GCM 传输加密。
+ * 所有请求自动附加 sharecode，处理加密响应，token 持久化由主进程管理。
+ */
+const { sealJson, unsealJson } = require('./crypto.js');
+
+const SERVER = 'https://abe7b179aee656a4c.app.workbuddy.host';
+const SHARECODE = 'BAER2E7THR';
+const APP_VERSION = '1.6.0';
+let TOKEN = '';
+
+function setToken(t) { TOKEN = t || ''; }
+function getToken() { return TOKEN; }
+
+function withCode(path) {
+  return SERVER + path + (path.includes('?') ? '&' : '?') + 'sharecode=' + SHARECODE;
+}
+
+/** 统一请求。method=GET/POST，body 为对象（自动加密）。 */
+async function request(method, path, body, opts = {}) {
+  const url = withCode(path);
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Accept': 'application/json',
+    'X-Enc': '1',
+    'X-App-Version': APP_VERSION,
+    'X-Request-Id': 'vs-desktop-api',
+  };
+  if (TOKEN) headers['X-Auth-Token'] = TOKEN;
+  const init = { method, headers };
+  if (method === 'POST') {
+    init.body = JSON.stringify(sealJson(body || {}));
+  }
+  let res, text;
+  try {
+    res = await fetch(url, init);
+    text = await res.text();
+  } catch (e) {
+    return { ok: false, message: '网络错误：' + e.message };
+  }
+  let data;
+  try {
+    const json = JSON.parse(text);
+    data = (res.headers.get('X-Enc-Response') === '1' && json.__enc) ? unsealJson(json) : json;
+  } catch (e) {
+    return { ok: false, message: '响应解析失败', raw: text.slice(0, 200) };
+  }
+  if (!res.ok && data && !data.message) data.message = 'HTTP ' + res.status;
+  return data || { ok: false, message: '空响应' };
+}
+
+const api = {
+  setToken, getToken, request,
+  get: (p, o) => request('GET', p, null, o),
+  post: (p, b, o) => request('POST', p, b, o),
+
+  // 认证（桌面端专用通道：人机验证 + 密码，跳过 Android 设备检测）
+  captchaChallenge: () => request('GET', '/api/captcha/challenge'),
+  captchaVerify: (cid, answer) => request('POST', '/api/captcha/verify', { cid, answer }),
+  login: (username, password, verifyToken) =>
+    request('POST', '/api/auth/login/desktop', {
+      username, password, verify_token: verifyToken || '', device: 'Windows Desktop',
+    }),
+  me: () => request('GET', '/api/auth/me'),
+
+  // 聊天
+  conversations: () => request('GET', '/api/chat/conversations'),
+  messages: (target, before) => request('GET', '/api/chat/messages?username=' + encodeURIComponent(target) + (before ? '&before=' + before : '')),
+  sendMessage: (target, text) => request('POST', '/api/chat/send', { username: target, text }),
+  officialMessages: () => request('GET', '/api/chat/messages?username=' + encodeURIComponent('互聊官方')),
+
+  // 校园墙 + 交易区
+  campusFeed: (wall, channel) => request('GET', '/api/campus/feed' + (wall ? '?wall=' + encodeURIComponent(wall) : '') + (channel ? '&channel=' + encodeURIComponent(channel) : '')),
+  campusWalls: () => request('GET', '/api/campus/walls'),
+  campusPublish: (text, images, wall, channel) => request('POST', '/api/campus/publish', { text, images: images || [], wall: wall || '', channel: channel || '' }),
+  campusLike: (postId, wall, channel) => request('POST', '/api/campus/like', { id: postId, wall: wall || '', channel: channel || '' }),
+
+  marketFeed: (category) => request('GET', '/api/campus/market/feed' + (category ? '?category=' + encodeURIComponent(category) : '')),
+  marketMy: () => request('GET', '/api/campus/market/my'),
+  marketPublish: (data) => request('POST', '/api/campus/market/publish', data),
+  marketSold: (id, sold) => request('POST', '/api/campus/market/sold', { id, sold: sold ? '1' : '0' }),
+
+  // 后台
+  adminStats: () => request('GET', '/api/admin/stats'),
+  adminMarketList: (status) => request('GET', '/api/admin/campus/market/list' + (status ? '?status=' + status : '')),
+  adminMarketReview: (id, approve, reason) => request('POST', '/api/admin/campus/market/review', { id, approve: approve ? '1' : '0', reason: reason || '' }),
+  adminMarketShelf: (id, on, reason) => request('POST', '/api/admin/campus/market/shelf', { id, on: on ? '1' : '0', reason: reason || '' }),
+  adminCampusList: () => request('GET', '/api/admin/campus/list'),
+  adminRosterList: () => request('GET', '/api/admin/campus/roster'),
+  adminVerifyList: (status) => request('GET', '/api/admin/campus/verify/list' + (status ? '?status=' + status : '')),
+  adminGrantCatalog: () => request('GET', '/api/admin/grant/catalog'),
+};
+
+module.exports = api;
