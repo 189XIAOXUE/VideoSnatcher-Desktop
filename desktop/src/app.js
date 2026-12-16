@@ -447,12 +447,20 @@ async function loadAdmin() {
       <div class="card stat"><div class="v" style="color:var(--blue)">${campuses && campuses.ok ? (campuses.campuses||[]).length : '—'}</div><div class="l">校区数量</div></div>
       <div class="card stat"><div class="v" style="color:var(--green)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
     </div>
-    <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">🧩 小程序审核</h3>
+    <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="font-size:15px">🧩 小程序审核</h3><button class="btn sm" id="adminMaUploadBtn">＋ 上传（直达上架）</button></div>
       <div id="adminMaList">${maItems.length ? maItems.slice(0,20).map(adminMaRow).join('') : '<div class="empty">暂无小程序提交</div>'}</div>
     </div>
     <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
       <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
     </div>`;
+  $('adminMaUploadBtn').addEventListener('click', async () => {
+    const file = await api.miniappPickZip();
+    if (!file) return;
+    toast('正在上传并上架…');
+    const r = await api.adminMiniappDirectUpload(file, api.getToken());
+    toast(r && r.ok ? '已上传并直接上架' : ((r && r.data && r.data.message) || '上传失败'));
+    if (r && r.ok) loadAdmin();
+  });
   el.querySelectorAll('[data-ma-approve]').forEach(b => b.addEventListener('click', async () => {
     const r = await api.adminMiniappReview(b.dataset.id, b.dataset.maApprove === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
@@ -466,11 +474,11 @@ async function loadAdmin() {
     toast(r && r.ok ? '已删除' : ((r && r.message) || '失败')); loadAdmin();
   }));
   el.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', async () => {
-    const r = await api.adminMarketReview(b.dataset.approve, b.dataset.approve === '1', '');
+    const r = await api.adminMarketReview(b.dataset.id, b.dataset.approve === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
   }));
   el.querySelectorAll('[data-shelf]').forEach(b => b.addEventListener('click', async () => {
-    const r = await api.adminMarketShelf(b.dataset.shelf, b.dataset.shelf === '1', '');
+    const r = await api.adminMarketShelf(b.dataset.id, b.dataset.shelf === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
   }));
 }

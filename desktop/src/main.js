@@ -202,7 +202,8 @@ ipcMain.handle('pick-miniapp-zip', async () => {
 });
 
 // 上传小程序 zip（multipart，明文走 HTTPS；token 由渲染进程传入）
-ipcMain.handle('upload-miniapp', async (e, { file, token }) => {
+// endpoint 可选：默认用户提交 /api/miniapp/submit；管理员后台直达上架传 /api/admin/miniapp/submit-direct
+ipcMain.handle('upload-miniapp', async (e, { file, token, endpoint }) => {
   const fs = require('fs');
   return new Promise((resolve) => {
     try {
@@ -213,7 +214,9 @@ ipcMain.handle('upload-miniapp', async (e, { file, token }) => {
         'Content-Type: application/zip\r\n\r\n');
       const tail = Buffer.from('\r\n--' + boundary + '--\r\n');
       const body = Buffer.concat([head, buf, tail]);
-      const url = SERVER + '/api/miniapp/submit?sharecode=' + SHARECODE;
+      const ep = (typeof endpoint === 'string' && endpoint.indexOf('/api/') === 0)
+        ? endpoint : '/api/miniapp/submit';
+      const url = SERVER + ep + '?sharecode=' + SHARECODE;
       const req = https.request(url, {
         method: 'POST',
         headers: {
