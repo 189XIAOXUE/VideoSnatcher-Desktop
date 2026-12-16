@@ -502,6 +502,11 @@ async function loadAdmin() {
     </div>
     <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
       <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="font-size:15px">🏫 校区划分</h3>
+        <div class="row"><button class="btn sm ghost" id="adminCampusManageBtn">校区与注册范围</button><button class="btn sm ghost" id="adminWallCampusBtn">墙归属校区</button><button class="btn sm" id="adminCampusUsersBtn">用户校区管理</button></div></div>
+      <div class="desc" style="color:var(--muted);font-size:12px">认证通过的用户自动接入其校区对应的校园墙，且各校区用户互相隔离。校区墙内可创建多个频道。</div>
     </div>`;
   $('adminMaConsoleBtn').addEventListener('click', async () => {
     const st = await api.adminMiniappConsoleStats();
@@ -574,6 +579,73 @@ async function loadAdmin() {
   el.querySelectorAll('[data-shelf]').forEach(b => b.addEventListener('click', async () => {
     const r = await api.adminMarketShelf(b.dataset.id, b.dataset.shelf === '1', '');
     toast(r && r.ok ? '已处理' : ((r && r.message) || '失败')); loadAdmin();
+  }));
+  $('adminCampusManageBtn').addEventListener('click', showCampusManage);
+  $('adminWallCampusBtn').addEventListener('click', showWallCampusBind);
+  $('adminCampusUsersBtn').addEventListener('click', () => showCampusUsers(''));
+}
+// ---- v1.10.0 校区划分：校区与注册范围 ----
+async function showCampusManage() {
+  const r = await api.adminCampusList();
+  const list = (r && r.campuses) || [];
+  const body = `<div class="desc" style="color:var(--muted);font-size:12px;margin-bottom:12px">「注册开放」关闭后该校区不再出现在注册/认证下拉，不影响已认证用户。校区名即校园墙名。</div>` +
+    (list.length ? list.map(c => `<div class="item" style="flex-wrap:wrap"><div class="meta" style="min-width:160px"><div class="t">${esc(c.name)}</div><div class="d">注册开放：${c.reg_enabled === 0 ? '已关闭' : '开启'} · 启用：${c.enabled === 0 ? '否' : '是'}</div></div>
+      <div class="row"><button class="btn sm ghost" data-c-toggle="${esc(c.id)}" data-v="${c.reg_enabled === 0 ? 1 : 0}">${c.reg_enabled === 0 ? '开启注册' : '关闭注册'}</button><button class="btn sm danger" data-c-del="${esc(c.id)}">删除</button></div></div>`).join('') : '<div class="empty">暂无校区</div>') +
+    `<div class="row" style="margin-top:14px"><input id="newCampusName" placeholder="新校区名称" style="flex:1"><button class="btn sm" id="addCampusBtn">＋ 添加</button></div>`;
+  showModal('校区与注册范围', body, null, null, true);
+  document.querySelectorAll('[data-c-toggle]').forEach(b => b.addEventListener('click', async () => {
+    const rr = await api.adminCampusUpdate(b.dataset.cToggle, { reg_enabled: b.dataset.v });
+    toast(rr && rr.ok ? '已更新' : '失败'); showCampusManage();
+  }));
+  document.querySelectorAll('[data-c-del]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('删除该校区？已认证用户的校区归属不受影响。')) return;
+    const rr = await api.adminCampusDelete(b.dataset.cDel);
+    toast(rr && rr.ok ? '已删除' : '失败'); showCampusManage();
+  }));
+  $('addCampusBtn').addEventListener('click', async () => {
+    const name = $('newCampusName').value.trim();
+    if (!name) { toast('请输入校区名称'); return; }
+    const rr = await api.adminCampusAdd(name, '');
+    toast(rr && rr.ok ? '已添加' : ((rr && rr.message) || '失败'));
+    if (rr && rr.ok) showCampusManage();
+  });
+}
+// ---- 墙归属校区 ----
+async function showWallCampusBind() {
+  const [wr, cr] = await Promise.all([api.adminCampusWalls(), api.adminCampusList()]);
+  const walls = (wr && wr.walls) || [], camps = (cr && cr.campuses) || [];
+  const opts = '<option value="">（不绑定 / 通用墙）</option>' + camps.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  const body = walls.length ? walls.map(w => `<div class="item" style="flex-wrap:wrap"><div class="meta" style="min-width:160px"><div class="t">${esc(w.name)}</div><div class="d">归属：${esc(w.campus_name || '通用（所有校区可见）')}</div></div>
+    <div class="row"><select class="wbind" data-w="${esc(w.id)}" style="background:#0E1830;border:1px solid var(--line);border-radius:8px;padding:7px;color:var(--text)">${opts}</select><button class="btn sm" data-wbind="${esc(w.id)}">设置</button></div></div>`).join('') : '<div class="empty">暂无校园墙</div>';
+  showModal('墙归属校区', body, null, null, true);
+  document.querySelectorAll('[data-wbind]').forEach(b => b.addEventListener('click', async () => {
+    const sel = document.querySelector('.wbind[data-w="' + b.dataset.wbind + '"]');
+    const cid = sel ? sel.value : '';
+    const cname = cid ? (camps.find(c => c.id === cid) || {}).name || '' : '';
+    const rr = await api.adminCampusWallSetCampus(b.dataset.wbind, cid, cname);
+    toast(rr && rr.ok ? '已设置' : '失败'); if (rr && rr.ok) showWallCampusBind();
+  }));
+}
+// ---- 用户校区管理 ----
+async function showCampusUsers(campusId) {
+  const [ur, cr] = await Promise.all([api.adminCampusUsers(campusId, ''), api.adminCampusList()]);
+  const users = (ur && ur.users) || [], camps = (cr && cr.campuses) || [];
+  const cOpts = '<option value="">全部校区</option>' + camps.map(c => `<option value="${esc(c.id)}" ${c.id === campusId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+  const rows = users.map(u => `<div class="item" style="flex-wrap:wrap"><div class="meta" style="min-width:170px"><div class="t">${esc(u.nickname || u.username)} <span style="color:var(--muted);font-size:11px">${esc(u.username)}</span></div>
+    <div class="d">校区：${esc(u.campus_name || '未分配')} · ${u.campus_verified ? '已认证' : '未认证'} · ${u.campus_access ? '已接入墙' : '未接入'}</div></div>
+    <div class="row"><select class="ucampus" data-u="${esc(u.username)}" style="background:#0E1830;border:1px solid var(--line);border-radius:8px;padding:7px;color:var(--text)">${camps.map(c => `<option value="${esc(c.id)}" ${c.id === u.campus_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <button class="btn sm ghost" data-usetcampus="${esc(u.username)}">改校区</button><button class="btn sm ${u.campus_verified ? 'ghost' : 'green'}" data-setverified="${esc(u.username)}" data-v="${u.campus_verified ? 0 : 1}">${u.campus_verified ? '取消认证' : '设认证'}</button></div></div>`).join('');
+  const body = `<div class="row" style="margin-bottom:12px"><select id="filterCampus" style="flex:1;background:#0E1830;border:1px solid var(--line);border-radius:8px;padding:9px;color:var(--text)">${cOpts}</select></div>` + (rows || '<div class="empty">该校区暂无用户</div>');
+  showModal('用户校区管理', body, null, null, true);
+  $('filterCampus').addEventListener('change', e => showCampusUsers(e.target.value));
+  document.querySelectorAll('[data-usetcampus]').forEach(b => b.addEventListener('click', async () => {
+    const sel = document.querySelector('.ucampus[data-u="' + b.dataset.usetcampus + '"]');
+    const rr = await api.adminCampusUserSetCampus(b.dataset.usetcampus, sel ? sel.value : '');
+    toast(rr && rr.ok ? '已改校区' : '失败'); if (rr && rr.ok) showCampusUsers(campusId);
+  }));
+  document.querySelectorAll('[data-setverified]').forEach(b => b.addEventListener('click', async () => {
+    const rr = await api.adminCampusUserSetVerified(b.dataset.setverified, b.dataset.v === '1');
+    toast(rr && rr.ok ? '已更新认证' : '失败'); if (rr && rr.ok) showCampusUsers(campusId);
   }));
 }
 function adminMaRow(i) {
