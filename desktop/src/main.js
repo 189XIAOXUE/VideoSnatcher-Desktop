@@ -181,9 +181,16 @@ ipcMain.handle('device-assess', async (e, purpose) => {
 });
 
 // 打开小程序独立窗口（类微信小程序容器）
-ipcMain.handle('open-miniapp', async (e, { id, name, entry, token }) => {
-  let url = SERVER + '/api/miniapp/run/' + id + '/' + (entry || 'index.html') + '?sharecode=' + SHARECODE;
-  if (token) url += '&vs_token=' + encodeURIComponent(token);
+ipcMain.handle('open-miniapp', async (e, { id, name, entry, token, consoleMode, consolePath }) => {
+  let url;
+  if (consoleMode) {
+    // v17.14.0 控制台：打开开发者自己包内的 console 页面，带平台令牌
+    url = SERVER + '/api/miniapp/console-page/' + id + '/' + (consolePath || 'console.html') + '?sharecode=' + SHARECODE;
+    if (token) url += '&token=' + encodeURIComponent(token);
+  } else {
+    url = SERVER + '/api/miniapp/run/' + id + '/' + (entry || 'index.html') + '?sharecode=' + SHARECODE;
+    if (token) url += '&vs_token=' + encodeURIComponent(token);
+  }
   const win = new BrowserWindow({
     width: 480, height: 760, title: name || '小程序',
     backgroundColor: '#0E1730',

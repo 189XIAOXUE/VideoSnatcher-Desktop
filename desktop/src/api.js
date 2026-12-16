@@ -101,7 +101,7 @@ const api = {
   miniappMy: () => request('GET', '/api/miniapp/my'),
   miniappTemplateUrl: () => SERVER + '/api/miniapp/template?sharecode=' + SHARECODE,
   miniappPickZip: () => ipcRenderer.invoke('pick-miniapp-zip'),
-  miniappOpen: (id, name, entry) => ipcRenderer.invoke('open-miniapp', { id, name, entry, token: api.getToken() }),
+  miniappOpen: (id, name, entry, consoleMode, consolePath) => ipcRenderer.invoke('open-miniapp', { id, name, entry, token: api.getToken(), consoleMode, consolePath }),
   miniappUpload: (file, token, endpoint, extra) => ipcRenderer.invoke('upload-miniapp', { file, token, endpoint, extra }),
   adminMiniappDirectUpload: (file, token, updateOf) => ipcRenderer.invoke('upload-miniapp', { file, token, endpoint: '/api/admin/miniapp/submit-direct', extra: updateOf ? { update_of: updateOf } : undefined }),
   userMiniappUpdate: (file, token, updateOf) => ipcRenderer.invoke('upload-miniapp', { file, token, endpoint: '/api/miniapp/update', extra: { update_of: updateOf } }),
