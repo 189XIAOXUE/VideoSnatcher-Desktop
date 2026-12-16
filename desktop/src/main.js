@@ -181,13 +181,14 @@ ipcMain.handle('device-assess', async (e, purpose) => {
 });
 
 // 打开小程序独立窗口（类微信小程序容器）
-ipcMain.handle('open-miniapp', async (e, { id, name, entry }) => {
-  const url = SERVER + '/api/miniapp/run/' + id + '/' + (entry || 'index.html') + '?sharecode=' + SHARECODE;
+ipcMain.handle('open-miniapp', async (e, { id, name, entry, token }) => {
+  let url = SERVER + '/api/miniapp/run/' + id + '/' + (entry || 'index.html') + '?sharecode=' + SHARECODE;
+  if (token) url += '&vs_token=' + encodeURIComponent(token);
   const win = new BrowserWindow({
     width: 480, height: 760, title: name || '小程序',
     backgroundColor: '#0E1730',
     autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, preload: path.join(__dirname, 'miniapp_preload.js') },
   });
   win.setMenuBarVisibility(false);
   win.loadURL(url);

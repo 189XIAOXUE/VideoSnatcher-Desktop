@@ -252,6 +252,7 @@ async function showMyMiniApps() {
         <button class="btn sm" data-my-update="${esc(i.family_id||i.id)}">更新</button>
         <button class="btn sm ghost" data-my-shelf="${esc(i.id)}" data-on="${i.onshelf?'0':'1'}">${i.onshelf?'下架':'上架'}</button>
         <button class="btn sm ghost" data-my-history="${esc(i.family_id||i.id)}">历史</button>
+        <button class="btn sm ghost" data-my-console="${esc(i.id)}" data-cname="${esc(i.name)}">控制台</button>
         <button class="btn sm danger" data-my-del="${esc(i.id)}">删除</button>
       </div></div>`;
   }).join('') : '<div class="empty">还没有提交过小程序</div>';
@@ -277,11 +278,47 @@ async function showMyMiniApps() {
     const txt = arr.map(x => `第${x.version_seq||1}版 v${x.version||''} · ${({pending:'待审',approved:'已上架',rejected:'已拒绝'})[x.status]||x.status}${x.is_latest?' · 最新':''}`).join('\n') || '暂无历史';
     showModal('版本历史', `<pre style="white-space:pre-wrap;color:var(--text)">${esc(txt)}</pre>`, null, null, true);
   }));
+  document.querySelectorAll('[data-my-console]').forEach(b => b.addEventListener('click', () => {
+    showMiniappConsole(b.dataset.myConsole, b.dataset.cname, false);
+  }));
   document.querySelectorAll('[data-my-del]').forEach(b => b.addEventListener('click', async () => {
     if (!confirm('删除该程序及其全部历史版本？不可恢复。')) return;
     const res = await api.miniappUserDelete(b.dataset.myDel);
     toast(res && res.ok ? '已删除' : ((res && res.message) || '失败'));
     if (res && res.ok) { $('modal').classList.remove('show'); showMyMiniApps(); }
+  }));
+}
+
+/** 小程序控制台：查看/编辑云端数据(KV)与调用日志。admin=管理员只读。 */
+async function showMiniappConsole(appId, name, admin) {
+  const dataR = admin ? await api.adminMiniappConsoleData(appId) : await api.miniappConsoleData(appId);
+  const logR = admin ? await api.adminMiniappConsoleLogs(appId) : await api.miniappConsoleLogs(appId);
+  const data = (dataR && dataR.items) || [];
+  const logs = (logR && logR.items) || [];
+  const dataHtml = data.length ? data.map(x => `<div class="item" style="justify-content:space-between">
+    <span style="font-size:12px">[${esc(x.scope)}] <b>${esc(x.key)}</b><br><span style="color:var(--muted)">${esc(JSON.stringify(x.value))}</span></span>
+    ${admin ? '' : `<button class="btn sm danger" data-cd-del="${esc(x.key)}">删</button>`}</div>`).join('') : '<div class="empty">暂无云端数据</div>';
+  const logHtml = logs.length ? logs.slice(0,50).map(x => `<div style="font-size:12px;padding:5px 0;border-bottom:1px solid var(--line)">${esc(x.op)} · ${esc(x.key||'')} · ${esc(x.user||'')}</div>`).join('') : '<div class="empty">暂无调用日志</div>';
+  const addHtml = admin ? '' : `<div class="row" style="margin-bottom:12px"><input id="cdKey" placeholder="键名" style="flex:1"><input id="cdVal" placeholder="值(JSON)" style="flex:1.3"><button class="btn sm" id="cdAdd">＋写入</button></div>`;
+  showModal('🛠️ 控制台 · ' + esc(name || '小程序'), `
+    ${addHtml}
+    <div style="font-weight:700;margin:6px 0">📦 云端数据</div>
+    <div style="max-height:220px;overflow:auto">${dataHtml}</div>
+    <div style="font-weight:700;margin:14px 0 6px">📜 调用日志</div>
+    <div style="max-height:180px;overflow:auto">${logHtml}</div>`, null, null, true);
+  const addBtn = $('cdAdd');
+  if (addBtn) addBtn.addEventListener('click', async () => {
+    const k = $('cdKey').value.trim(), v = $('cdVal').value.trim();
+    if (!k || !v) { toast('请填键名和值'); return; }
+    let value = v; try { value = JSON.parse(v); } catch (e) {}
+    const res = await api.miniappConsoleSet(appId, k, value);
+    toast(res && res.ok ? '已写入' : '失败');
+    if (res && res.ok) { $('modal').classList.remove('show'); showMiniappConsole(appId, name, admin); }
+  });
+  document.querySelectorAll('[data-cd-del]').forEach(b => b.addEventListener('click', async () => {
+    const res = await api.miniappConsoleDel(appId, b.dataset.cdDel);
+    toast(res && res.ok ? '已删除' : '失败');
+    if (res && res.ok) { $('modal').classList.remove('show'); showMiniappConsole(appId, name, admin); }
   }));
 }
 function submitMiniApp() {
@@ -485,12 +522,23 @@ async function loadAdmin() {
       <div class="card stat"><div class="v" style="color:var(--green)">${stats && stats.ok ? (stats.total_users??'—') : '—'}</div><div class="l">系统用户</div></div>
     </div>
     <div class="card" style="margin-top:18px"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:14px"><h3 style="font-size:15px">🧩 小程序审核</h3>
-      <div class="row"><button class="btn sm ghost" id="adminMaAiModeBtn">🤖 AI模式：…</button><button class="btn sm" id="adminMaUploadBtn">＋ 上传（直达上架）</button></div></div>
+      <div class="row"><button class="btn sm ghost" id="adminMaConsoleBtn">📊 全局控制台</button><button class="btn sm ghost" id="adminMaAiModeBtn">🤖 AI模式：…</button><button class="btn sm" id="adminMaUploadBtn">＋ 上传（直达上架）</button></div></div>
       <div id="adminMaList">${maItems.length ? maItems.slice(0,20).map(adminMaRow).join('') : '<div class="empty">暂无小程序提交</div>'}</div>
     </div>
     <div class="card" style="margin-top:18px"><h3 style="font-size:15px;margin-bottom:14px">交易区审核</h3>
       <div id="adminMkList">${(market && market.items || []).filter(i=>['reviewing','manual','onsale','offshell'].includes(i.status)).slice(0,20).map(adminMkRow).join('') || '<div class="empty">暂无待处理交易帖</div>'}</div>
     </div>`;
+  $('adminMaConsoleBtn').addEventListener('click', async () => {
+    const st = await api.adminMiniappConsoleStats();
+    const apps = (st && st.apps) || [];
+    if (!apps.length) { toast('暂无小程序数据'); return; }
+    const body = apps.map(a => `<div class="item" style="justify-content:space-between"><span>程序 <b>${esc(a.app_id)}</b> · 数据${a.keys} · 调用${a.calls}</span><button class="btn sm ghost" data-gc-id="${esc(a.app_id)}">查看</button></div>`).join('');
+    showModal('📊 全局控制台 · 小程序数据概览', body, null, null, true);
+    document.querySelectorAll('[data-gc-id]').forEach(b => b.addEventListener('click', () => showMiniappConsole(b.dataset.gcId, b.dataset.gcId, true)));
+  });
+  el.querySelectorAll('[data-ma-console]').forEach(b => b.addEventListener('click', () => {
+    showMiniappConsole(b.dataset.id, b.dataset.cname, true);
+  }));
   // AI 审核模式切换
   (async () => {
     const m = await api.adminMiniappAiMode();
@@ -557,7 +605,7 @@ function adminMaRow(i) {
   const label = { pending: '待审核', approved: '已上架', rejected: '已拒绝' }[i.status] || i.status;
   const color = i.status === 'approved' ? 'var(--green)' : i.status === 'rejected' ? 'var(--red)' : 'var(--gold)';
   const ai = i.ai_opinion ? `<div style="color:var(--purple);font-size:11px">🤖 ${i.ai_opinion.verdict === 'pass' ? 'AI建议通过' : 'AI提示风险'} [${esc(i.ai_opinion.level||'')}] ${esc(i.ai_opinion.reason||'')}</div>` : '';
-  let btns = `<button class="btn sm ghost" data-ma-source="1" data-id="${esc(i.id)}">源码</button><button class="btn sm ghost" data-ma-update="1" data-id="${esc(i.id)}">更新</button>`;
+  let btns = `<button class="btn sm ghost" data-ma-source="1" data-id="${esc(i.id)}">源码</button><button class="btn sm ghost" data-ma-console="1" data-id="${esc(i.id)}" data-cname="${esc(i.name)}">控制台</button><button class="btn sm ghost" data-ma-update="1" data-id="${esc(i.id)}">更新</button>`;
   if (i.status === 'pending' || i.status === 'rejected')
     btns += `<button class="btn sm green" data-ma-approve="1" data-id="${esc(i.id)}">通过</button><button class="btn sm danger" data-ma-approve="0" data-id="${esc(i.id)}">拒绝</button>`;
   else if (i.status === 'approved')
